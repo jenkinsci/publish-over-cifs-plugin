@@ -31,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import hudson.ExtensionList;
+import hudson.model.RootAction;
 import hudson.util.Secret;
 import io.jenkins.plugins.casc.ConfigurationAsCode;
 import io.jenkins.plugins.casc.misc.ConfiguredWithCode;
@@ -50,6 +52,11 @@ import org.htmlunit.util.NameValuePair;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.LogRecorder;
+import org.jvnet.hudson.test.TestExtension;
+import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.HttpResponses;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.verb.POST;
 
 @WithJenkinsConfiguredWithCode
 class ConfigurationAsCodeTest {
@@ -167,10 +174,24 @@ class ConfigurationAsCodeTest {
 
     @Test
     void shouldBindPasswordWhenTestingConnection(JenkinsConfiguredWithCodeRule rule) throws Exception {
-        URL url = new URL(
-                rule.getURL(), "descriptorByName/" + CifsPublisherPlugin.class.getName() + "/testConnection");
-        WebRequest request = new WebRequest(url, HttpMethod.POST);
-        // the empty hostname makes the check stop before it opens a connection
+        String response = postHostParameters(
+                rule, "descriptorByName/" + CifsPublisherPlugin.class.getName() + "/testConnection");
+        assertTrue(response.contains("BapPublisherException"), response);
+
+        // the check stops at the empty hostname and does not show the host it bound, so bind the same parameters again
+        postHostParameters(rule, BoundHostAction.URL_NAME + "/bind");
+        CifsHostConfiguration host = ExtensionList.lookupSingleton(BoundHostAction.class).host;
+        assertNotNull(host, "the action should have bound a host");
+        assertEquals("primary", host.getName());
+        assertEquals(PASSWORD, plainPassword(host));
+    }
+
+    /**
+     * Posts the parameters that the Test Configuration button submits for a host.
+     * The empty hostname makes the connection check stop before it opens a connection.
+     */
+    private static String postHostParameters(JenkinsConfiguredWithCodeRule rule, String path) throws Exception {
+        WebRequest request = new WebRequest(new URL(rule.getURL(), path), HttpMethod.POST);
         request.setRequestParameters(List.of(
                 new NameValuePair("name", "primary"),
                 new NameValuePair("hostname", ""),
@@ -183,10 +204,42 @@ class ConfigurationAsCodeTest {
                 new NameValuePair("smbVersion", "SMB_V3")));
 
         JenkinsRule.WebClient client = rule.createWebClient();
-        String response =
-                client.getPage(client.addCrumb(request)).getWebResponse().getContentAsString();
+        return client.getPage(client.addCrumb(request)).getWebResponse().getContentAsString();
+    }
 
-        assertTrue(response.contains("BapPublisherException"), response);
+    /**
+     * Binds a host from the request parameters with the constructor, as the first step of
+     * {@link CifsPublisherPlugin.Descriptor#doTestConnection} does, and keeps the host for the test.
+     * The connection check then binds the same parameters through the setters, which sets the password again.
+     * This action stops before that step, so the test covers the password that the constructor receives.
+     */
+    @TestExtension("shouldBindPasswordWhenTestingConnection")
+    public static class BoundHostAction implements RootAction {
+
+        private static final String URL_NAME = "bound-host";
+
+        private volatile CifsHostConfiguration host;
+
+        @Override
+        public String getIconFileName() {
+            return null;
+        }
+
+        @Override
+        public String getDisplayName() {
+            return null;
+        }
+
+        @Override
+        public String getUrlName() {
+            return URL_NAME;
+        }
+
+        @POST
+        public HttpResponse doBind(StaplerRequest2 request) {
+            host = request.bindParameters(CifsHostConfiguration.class, "");
+            return HttpResponses.ok();
+        }
     }
 
     private static CifsPublisherPlugin.Descriptor descriptor(JenkinsConfiguredWithCodeRule rule) {
