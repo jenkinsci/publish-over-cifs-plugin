@@ -6,7 +6,7 @@ unclassified:
         username: "EXAMPLE\\jenkins"
         password: "cifs-secret"
         remoteRootDir: "artifacts/releases"
-        port: 445
+        port: 1445
         timeout: 45000
         bufferSize: 8192
         smbVersion: "SMB_V3"
@@ -33,7 +33,7 @@ unclassified:
           sourceFiles: "target/*.zip"
           excludes: "target/*-sources.zip"
           removePrefix: "target"
-          remoteDirectory: "builds"
+          remoteDirectory: "builds/^${BUILD_NUMBER}"
           flatten: true
           remoteDirectorySDF: true
           cleanRemote: true

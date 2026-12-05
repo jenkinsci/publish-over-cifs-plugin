@@ -25,6 +25,7 @@
 package jenkins.plugins.publish_over_cifs;
 
 import hudson.Util;
+import hudson.util.Secret;
 import jcifs.CIFSContext;
 import jcifs.CIFSException;
 import jcifs.config.PropertyConfiguration;
@@ -112,12 +113,26 @@ public class CifsHostConfiguration extends BPHostConfiguration<CifsClient, Seria
         }
     }
 
+    /**
+     * The password is a {@link Secret} so that Configuration as Code masks it in its logs.
+     * A port or buffer size that is not positive is replaced by its default: neither value is usable, and
+     * Configuration as Code passes 0 for a parameter the YAML leaves out.
+     */
     @DataBoundConstructor
+    public CifsHostConfiguration(final String name, final String hostname, final String username, final Secret password,
+                                 final String remoteRootDir, final int port, final int timeout, final int bufferSize) {
+        super(name, hostname, username, Secret.toString(password), remoteRootDir, port > 0 ? port : DEFAULT_PORT);
+        this.timeout = timeout;
+        this.bufferSize = bufferSize > 0 ? bufferSize : DEFAULT_BUFFER_SIZE;
+    }
+
+    /**
+     * @deprecated use {@link #CifsHostConfiguration(String, String, String, Secret, String, int, int, int)}
+     */
+    @Deprecated
     public CifsHostConfiguration(final String name, final String hostname, final String username, final String password,
                                  final String remoteRootDir, final int port, final int timeout, final int bufferSize) {
-        super(name, hostname, username, password, remoteRootDir, port);
-        this.timeout = timeout;
-        this.bufferSize = bufferSize;
+        this(name, hostname, username, Secret.fromString(password), remoteRootDir, port, timeout, bufferSize);
     }
 
     protected final String getPassword() {

@@ -27,6 +27,8 @@ package jenkins.plugins.publish_over_cifs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import hudson.util.Secret;
@@ -36,13 +38,23 @@ import io.jenkins.plugins.casc.misc.JenkinsConfiguredWithCodeRule;
 import io.jenkins.plugins.casc.misc.junit.jupiter.WithJenkinsConfiguredWithCode;
 import jenkins.plugins.publish_over_cifs.options.CifsOverrideDefaults;
 import jenkins.plugins.publish_over_cifs.options.CifsPluginDefaults;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.SimpleFormatter;
+import org.htmlunit.HttpMethod;
+import org.htmlunit.WebRequest;
+import org.htmlunit.util.NameValuePair;
 import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LogRecorder;
 
 @WithJenkinsConfiguredWithCode
 class ConfigurationAsCodeTest {
+
+    private static final String PASSWORD = "cifs-secret";
 
     @Test
     @ConfiguredWithCode("configuration-as-code.yml")
@@ -58,10 +70,9 @@ class ConfigurationAsCodeTest {
         assertTrue(exported.contains("cifsPublisher:"));
         assertTrue(exported.contains("overrideDefaults:"));
         assertTrue(exported.contains("winsServer: \"192.0.2.10\""));
-        assertFalse(exported.contains("cifs-secret"));
+        assertFalse(exported.contains(PASSWORD));
 
-        CifsPublisherPlugin.Descriptor descriptor =
-                rule.jenkins.getDescriptorByType(CifsPublisherPlugin.Descriptor.class);
+        CifsPublisherPlugin.Descriptor descriptor = descriptor(rule);
         descriptor.setHostConfigurations(List.of());
         descriptor.setDefaults(new CifsPluginDefaults());
         rule.jenkins.getGlobalNodeProperties().clear();
@@ -73,21 +84,137 @@ class ConfigurationAsCodeTest {
         assertSystemConfiguration(rule);
     }
 
-    private static void assertSystemConfiguration(JenkinsConfiguredWithCodeRule rule) {
-        CifsPublisherPlugin.Descriptor descriptor =
-                rule.jenkins.getDescriptorByType(CifsPublisherPlugin.Descriptor.class);
+    @Test
+    @ConfiguredWithCode("configuration-as-code-minimal.yml")
+    void shouldApplyDefaultsToOmittedHostAttributes(JenkinsConfiguredWithCodeRule rule) {
+        CifsHostConfiguration host = descriptor(rule).getHostConfigurations().get(0);
 
+        assertEquals("minimal", host.getName());
+        assertEquals(CifsHostConfiguration.DEFAULT_PORT, host.getPort());
+        assertEquals(CifsHostConfiguration.DEFAULT_BUFFER_SIZE, host.getBufferSize());
+        assertEquals(CifsHostConfiguration.SmbVersions.SMB_V2, host.getSmbVersion());
+        assertEquals(30000, host.getTimeout());
+        assertEquals(PASSWORD, plainPassword(host));
+    }
+
+    @Test
+    @ConfiguredWithCode("configuration-as-code-partial.yml")
+    void shouldFallBackToPluginDefaultsForOmittedOptionGroups(JenkinsConfiguredWithCodeRule rule) throws Exception {
+        CifsOverrideDefaults defaults = assertInstanceOf(CifsOverrideDefaults.class, descriptor(rule).getDefaults());
+
+        assertEquals(4, defaults.getRetry().getRetries());
+        assertEquals(CifsPluginDefaults.GLOBAL_DEFAULTS.getRetryDelay(), defaults.getRetry().getRetryDelay());
+
+        assertEquals(
+                CifsPluginDefaults.GLOBAL_DEFAULTS.getPatternSeparator(),
+                defaults.getTransfer().getPatternSeparator());
+        assertNotNull(defaults.getInstanceConfig());
+        assertNotNull(defaults.getParamPublish());
+        assertNotNull(defaults.getPublisher());
+        assertNotNull(defaults.getPublisherLabel());
+
+        // the fallback is not written back: only the group that was set is stored and exported
+        assertNull(defaults.getOverrideInstanceConfig());
+        assertNull(defaults.getOverrideParamPublish());
+        assertNull(defaults.getOverridePublisher());
+        assertNull(defaults.getOverridePublisherLabel());
+        assertNull(defaults.getOverrideTransfer());
+        String exported = rule.exportToString(true);
+        assertTrue(exported.contains("overrideRetry:"));
+        assertFalse(exported.contains("overrideTransfer:"));
+    }
+
+    @Test
+    @ConfiguredWithCode("configuration-as-code-nameless-host.yml")
+    void shouldLookUpHostsWhenAnotherHostHasNoName(JenkinsConfiguredWithCodeRule rule) {
+        CifsPublisherPlugin.Descriptor descriptor = descriptor(rule);
+
+        assertEquals(2, descriptor.getHostConfigurations().size());
+        assertNull(descriptor.getHostConfigurations().get(0).getName());
+        assertEquals("files.example.test", descriptor.getConfiguration("primary").getHostname());
+        assertNull(descriptor.getConfiguration("missing"));
+        assertNull(descriptor.getConfiguration(null));
+    }
+
+    @Test
+    void shouldNotLogPlainTextPasswordOnImport(JenkinsConfiguredWithCodeRule rule) throws Exception {
+        Path fixture = Path.of(getClass().getResource("configuration-as-code.yml").toURI());
+
+        try (LogRecorder logging = new LogRecorder().record("io.jenkins.plugins.casc", Level.FINE).capture(10000)) {
+            ConfigurationAsCode.get().configure(fixture.toString());
+
+            SimpleFormatter formatter = new SimpleFormatter();
+            List<String> messages =
+                    logging.getRecords().stream().map(formatter::formatMessage).toList();
+            assertTrue(
+                    messages.stream().anyMatch(m -> m.contains("CifsHostConfiguration.password = ****")),
+                    "the password assignment should be logged masked");
+            assertTrue(
+                    messages.stream().noneMatch(m -> m.contains(PASSWORD)),
+                    "the plain text password must not be logged");
+        }
+
+        assertEquals(PASSWORD, plainPassword(descriptor(rule).getHostConfigurations().get(0)));
+    }
+
+    @Test
+    @ConfiguredWithCode("configuration-as-code.yml")
+    void shouldKeepHostConfigurationWhenGlobalFormIsSaved(JenkinsConfiguredWithCodeRule rule) throws Exception {
+        rule.configRoundtrip();
+
+        assertHostConfiguration(descriptor(rule));
+    }
+
+    @Test
+    void shouldBindPasswordWhenTestingConnection(JenkinsConfiguredWithCodeRule rule) throws Exception {
+        URL url = new URL(
+                rule.getURL(), "descriptorByName/" + CifsPublisherPlugin.class.getName() + "/testConnection");
+        WebRequest request = new WebRequest(url, HttpMethod.POST);
+        // the empty hostname makes the check stop before it opens a connection
+        request.setRequestParameters(List.of(
+                new NameValuePair("name", "primary"),
+                new NameValuePair("hostname", ""),
+                new NameValuePair("username", "EXAMPLE\\jenkins"),
+                new NameValuePair("password", PASSWORD),
+                new NameValuePair("remoteRootDir", "artifacts/releases"),
+                new NameValuePair("port", "445"),
+                new NameValuePair("timeout", "30000"),
+                new NameValuePair("bufferSize", "4096"),
+                new NameValuePair("smbVersion", "SMB_V3")));
+
+        JenkinsRule.WebClient client = rule.createWebClient();
+        String response =
+                client.getPage(client.addCrumb(request)).getWebResponse().getContentAsString();
+
+        assertTrue(response.contains("BapPublisherException"), response);
+    }
+
+    private static CifsPublisherPlugin.Descriptor descriptor(JenkinsConfiguredWithCodeRule rule) {
+        return rule.jenkins.getDescriptorByType(CifsPublisherPlugin.Descriptor.class);
+    }
+
+    private static String plainPassword(CifsHostConfiguration host) {
+        return Secret.toString(Secret.decrypt(host.getEncryptedPassword()));
+    }
+
+    private static void assertHostConfiguration(CifsPublisherPlugin.Descriptor descriptor) {
         assertEquals(1, descriptor.getHostConfigurations().size());
         CifsHostConfiguration host = descriptor.getHostConfigurations().get(0);
         assertEquals("primary", host.getName());
         assertEquals("files.example.test", host.getHostname());
         assertEquals("EXAMPLE\\jenkins", host.getUsername());
-        assertEquals("cifs-secret", Secret.toString(Secret.decrypt(host.getEncryptedPassword())));
+        assertEquals(PASSWORD, plainPassword(host));
         assertEquals("artifacts/releases", host.getRemoteRootDir());
-        assertEquals(445, host.getPort());
+        assertEquals(1445, host.getPort());
         assertEquals(45000, host.getTimeout());
         assertEquals(8192, host.getBufferSize());
         assertEquals(CifsHostConfiguration.SmbVersions.SMB_V3, host.getSmbVersion());
+    }
+
+    private static void assertSystemConfiguration(JenkinsConfiguredWithCodeRule rule) {
+        CifsPublisherPlugin.Descriptor descriptor = descriptor(rule);
+
+        assertHostConfiguration(descriptor);
 
         CifsOverrideDefaults defaults = assertInstanceOf(CifsOverrideDefaults.class, descriptor.getDefaults());
         assertTrue(defaults.getOverrideInstanceConfig().isAlwaysPublishFromMaster());
@@ -105,7 +232,7 @@ class ConfigurationAsCodeTest {
         assertEquals("target/*.zip", defaults.getOverrideTransfer().getSourceFiles());
         assertEquals("target/*-sources.zip", defaults.getOverrideTransfer().getExcludes());
         assertEquals("target", defaults.getOverrideTransfer().getRemovePrefix());
-        assertEquals("builds", defaults.getOverrideTransfer().getRemoteDirectory());
+        assertEquals("builds/${BUILD_NUMBER}", defaults.getOverrideTransfer().getRemoteDirectory());
         assertTrue(defaults.getOverrideTransfer().isFlatten());
         assertTrue(defaults.getOverrideTransfer().isRemoteDirectorySDF());
         assertTrue(defaults.getOverrideTransfer().isCleanRemote());

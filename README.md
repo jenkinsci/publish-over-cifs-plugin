@@ -141,8 +141,11 @@ jenkins:
 
 Notes:
 
--   Use `password` (plain text, encrypted on write) when authoring configuration, or a [secret source](https://github.com/jenkinsci/configuration-as-code-plugin/blob/master/docs/features/secrets.adoc) reference such as `${CIFS_PASSWORD}` so the credential isn't committed in plain text. When exporting the current configuration with the "View Configuration"/export feature, the password is emitted back as an already-encrypted value and never in plain text.
--   `defaults` accepts either `pluginDefaults` (use the global publish-over defaults unchanged) or `overrideDefaults` (override one or more of the six option groups shown above) - only set the groups you want to override, the rest fall back to the plugin defaults.
+-   `hostConfigurations` replaces the whole list of CIFS shares on every apply, and `jenkins.globalNodeProperties` replaces the whole list of global node properties. List every entry you want to keep, including global node properties set in the UI such as environment variables.
+-   Give every host a `name`: jobs select a host by its name. `port` and `bufferSize` default to `445` and `4096` when omitted. Always set `timeout` (milliseconds, `30000` is the usual value): an omitted `timeout` is `0`, which disables the response timeout.
+-   Use `password` when authoring configuration, either as plain text (encrypted on save) or as a [secret source](https://github.com/jenkinsci/configuration-as-code-plugin/blob/master/docs/features/secrets.adoc) reference such as `${CIFS_PASSWORD}` so the credential isn't committed in plain text. The "View Configuration"/export feature never writes the password in plain text: it writes it already encrypted, as `encryptedPassword`. Only the controller that exported the value can decrypt it. `encryptedPassword` is meant for exported values only, and it takes precedence when a host has both keys.
+-   `defaults` accepts either `pluginDefaults` (use the global publish-over defaults unchanged) or `overrideDefaults` (override one or more of the six option groups shown above) - only set the groups you want to override, the rest fall back to the plugin defaults. Inside a group, an omitted field is empty, `false` or `0`, except `retryDelay`, which falls back to `10000`.
+-   JCasC resolves `${...}` in every string when it loads the YAML. To pass a build variable through to the jobs in `overrideTransfer` (for example in `remoteDirectory`), escape it as `^${BUILD_NUMBER}`.
 -   If no WINS server is configured, omit the `cifs` global node property entirely.
 
 ## Send files to a windows share during a build

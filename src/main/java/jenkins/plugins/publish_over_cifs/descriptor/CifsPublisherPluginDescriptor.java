@@ -105,7 +105,8 @@ public class CifsPublisherPluginDescriptor extends BuildStepDescriptor<Publisher
 
     public CifsHostConfiguration getConfiguration(final String name) {
         for (CifsHostConfiguration configuration : hostConfigurations) {
-            if (configuration.getName().equals(name)) {
+            // Configuration as Code accepts a host without a name, so the name may be null
+            if (name != null && name.equals(configuration.getName())) {
                 return configuration;
             }
         }

@@ -1,0 +1,14 @@
+unclassified:
+  cifsPublisher:
+    hostConfigurations:
+      - hostname: "nameless.example.test"
+        username: "EXAMPLE\\jenkins"
+        password: "cifs-secret"
+        remoteRootDir: "artifacts/releases"
+        timeout: 30000
+      - name: "primary"
+        hostname: "files.example.test"
+        username: "EXAMPLE\\jenkins"
+        password: "cifs-secret"
+        remoteRootDir: "artifacts/releases"
+        timeout: 30000
