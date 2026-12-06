@@ -33,10 +33,13 @@ import jenkins.plugins.publish_over.options.PublisherOptions;
 import jenkins.plugins.publish_over.options.RetryOptions;
 import jenkins.plugins.publish_over.options.TransferOptions;
 import jenkins.plugins.publish_over.view_defaults.manage_jenkins.Messages;
+import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.accmod.restrictions.suppressions.SuppressRestrictedWarnings;
 
 public class CifsOverrideDefaults extends CifsDefaults {
+
+    private static final CifsPluginDefaults PLUGIN_DEFAULTS = new CifsPluginDefaults();
 
     private final CifsOverrideInstanceConfigDefaults overrideInstanceConfig;
     private final CifsOverrideParamPublishDefaults overrideParamPublish;
@@ -85,35 +88,36 @@ public class CifsOverrideDefaults extends CifsDefaults {
         return overrideTransfer;
     }
 
+    // The job configuration forms read the getters below. The global configuration form always submits all six
+    // groups, but Configuration as Code and other callers may leave some out. Such a group serves the plugin defaults.
     public InstanceConfigOptions getInstanceConfig() {
-        return overrideInstanceConfig;
+        return overrideInstanceConfig == null ? PLUGIN_DEFAULTS.getInstanceConfig() : overrideInstanceConfig;
     }
 
     public ParamPublishOptions getParamPublish() {
-        return overrideParamPublish;
+        return overrideParamPublish == null ? PLUGIN_DEFAULTS.getParamPublish() : overrideParamPublish;
     }
 
     public PublisherOptions getPublisher() {
-        return overridePublisher;
+        return overridePublisher == null ? PLUGIN_DEFAULTS.getPublisher() : overridePublisher;
     }
 
     public PublisherLabelOptions getPublisherLabel() {
-        return overridePublisherLabel;
+        return overridePublisherLabel == null ? PLUGIN_DEFAULTS.getPublisherLabel() : overridePublisherLabel;
     }
 
     public RetryOptions getRetry() {
-        return overrideRetry;
+        return overrideRetry == null ? PLUGIN_DEFAULTS.getRetry() : overrideRetry;
     }
 
     public TransferOptions getTransfer() {
-        return overrideTransfer;
+        return overrideTransfer == null ? PLUGIN_DEFAULTS.getTransfer() : overrideTransfer;
     }
 
     @Extension
+    @Symbol("overrideDefaults")
     @SuppressRestrictedWarnings(jenkins.plugins.publish_over.view_defaults.manage_jenkins.Messages.class)
     public static class CifsOverrideDefaultsDescriptor extends CifsDefaultsDescriptor {
-
-        private static final CifsPluginDefaults PLUGIN_DEFAULTS = new CifsPluginDefaults();
 
         @NonNull
         @Override

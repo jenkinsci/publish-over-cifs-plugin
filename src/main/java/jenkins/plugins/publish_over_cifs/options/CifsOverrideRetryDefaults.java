@@ -40,10 +40,14 @@ public class CifsOverrideRetryDefaults implements RetryOptions, Describable<Cifs
     private final int retries;
     private final long retryDelay;
 
+    /**
+     * A retry delay that is not positive is replaced by the plugin default: the form rejects such a value, and
+     * Configuration as Code passes 0 when the YAML leaves the delay out.
+     */
     @DataBoundConstructor
     public CifsOverrideRetryDefaults(final int retries, final long retryDelay) {
         this.retries = retries;
-        this.retryDelay = retryDelay;
+        this.retryDelay = retryDelay > 0 ? retryDelay : CifsPluginDefaults.GLOBAL_DEFAULTS.getRetryDelay();
     }
 
     public int getRetries() {

@@ -1,0 +1,6 @@
+unclassified:
+  cifsPublisher:
+    defaults:
+      overrideDefaults:
+        overrideRetry:
+          retries: 4
